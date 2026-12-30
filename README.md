@@ -2,6 +2,8 @@
 
 สตูดิโออัตโนมัติสำหรับทำคลิป YouTube แบบ single-binary มี 3 เวอร์ชันใน repo เดียว: **Go**, **Rust** และ **Blood** (ทดลอง)
 
+> **เครดิตต้นฉบับ:** โปรเจกต์นี้เป็นเวอร์ชันพอร์ต/ทดลองต่อยอดจากต้นฉบับ Python [UncleLabsBlacksmith/YouTube-Automation](https://github.com/UncleLabsBlacksmith/YouTube-Automation) โดย UncleLabsBlacksmith (ลุงวิศวกร) ขอบคุณต้นฉบับสำหรับไอเดียและโครงสร้างฟีเจอร์ค่ะ
+
 ## โครงสร้าง
 
 | โฟลเดอร์ | ภาษา | สถานะ |
