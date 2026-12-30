@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YouTube Automation Studio (Rust v1.0.0)</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0f1115;
+      --card: #171a21;
+      --border: #262b36;
+      --text: #e6e9ef;
+      --muted: #9aa3b2;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --ok: #22c55e;
+      --err: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px 24px;
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
+    }
+    h1 { margin: 0; font-size: 1.15rem; }
+    .badge {
+      font-size: 0.75rem;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: #1e293b;
+      color: var(--muted);
+    }
+    .badge.ok { background: rgba(34,197,94,.16); color: var(--ok); }
+    main { max-width: 1120px; margin: 24px auto; padding: 0 20px; display: grid; gap: 20px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+    }
+    .card h2 { margin: 0 0 12px; font-size: 1rem; }
+    label { display: block; font-size: 0.85rem; color: var(--muted); margin: 8px 0 4px; }
+    input, textarea, select {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0d1016;
+      color: var(--text);
+      font: inherit;
+    }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    button {
+      margin-top: 12px;
+      padding: 8px 14px;
+      border: 0;
+      border-radius: 8px;
+      background: var(--accent);
+      color: white;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: var(--accent-hover); }
+    button.secondary { background: #262b36; }
+    .project {
+      border-top: 1px solid var(--border);
+      padding: 12px 0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    .project:first-child { border-top: 0; }
+    .meta { font-size: 0.82rem; color: var(--muted); }
+    #log {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.78rem;
+      background: #0b0d12;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      max-height: 180px;
+      overflow: auto;
+      white-space: pre-wrap;
+    }
+    a { color: #60a5fa; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <header>
+    <div style="display:flex;align-items:center;gap:10px;">
+      <h1>YouTube Automation Studio</h1>
+      <span class="badge">Rust v1.0.0 · Embedded UI</span>
+      <span id="conn-badge" class="badge">Checking…</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px;">
+      <select id="workspace" style="width:auto;" title="Workspace"></select>
+      <input id="api-token" type="password" placeholder="STUDIO_API_TOKEN (ถ้ามี)" style="width:190px;" />
+      <button id="btn-connect" style="margin-top:0;">Connect YouTube</button>
+    </div>
+  </header>
+
+  <main>
+    <div class="grid">
+      <section class="card">
+        <h2>วางแผนวิดีโอ &amp; ประเมินค่าใช้จ่าย</h2>
+        <label>ไอเดียคลิป</label>
+        <textarea id="idea" rows="3" placeholder="เช่น 5 ข้อเท็จจริงเรื่องกาแฟที่หลายคนไม่เคยรู้"></textarea>
+        <div class="row">
+          <div>
+            <label>จำนวนฉาก (1–30)</label>
+            <input id="count" type="number" min="1" max="30" value="4" />
+          </div>
+          <div>
+            <label>ความยาวต่อฉาก (วินาที)</label>
+            <input id="duration" type="number" min="1" max="120" value="7" />
+          </div>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;margin-top:10px;">
+          <input id="voice" type="checkbox" style="width:auto;" /> เปิดเสียงพากย์ ElevenLabs (eleven-v3)
+        </label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button id="btn-estimate" class="secondary">ประเมินราคา</button>
+          <button id="btn-plan">สร้าง Storyboard</button>
+        </div>
+        <p id="estimate-out" class="meta" style="margin-top:10px;"></p>
+      </section>
+
+      <section class="card">
+        <h2>YouTube Analytics (28 วันล่าสุด)</h2>
+        <button id="btn-analytics" class="secondary" style="margin-top:0;">โหลดสถิติ Analytics</button>
+        <div id="analytics-out" class="meta" style="margin-top:12px;">กดปุ่มเพื่อดึง views, watch time, avg view % และ likes</div>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>โปรเจกต์</h2>
+      <div id="projects"><p class="meta">ยังไม่มีโปรเจกต์</p></div>
+    </section>
+
+    <section class="card">
+      <h2>Live Events (SSE)</h2>
+      <div id="log">Waiting for events…</div>
+    </section>
+  </main>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const logBox = $("log");
+
+    function headers(isPost = false) {
+      const h = { "X-Workspace": $("workspace").value || "default" };
+      const tok = $("api-token").value.trim();
+      if (tok) h["Authorization"] = "Bearer " + tok;
+      if (isPost) {
+        h["X-Studio"] = "1";
+        h["Content-Type"] = "application/json";
+      }
+      return h;
+    }
+
+    function appendLog(msg) {
+      const line = `[${new Date().toLocaleTimeString()}] ${msg}\n`;
+      if (logBox.textContent === "Waiting for events…") logBox.textContent = "";
+      logBox.textContent = line + logBox.textContent;
+    }
+
+    async function loadWorkspaces() {
+      const res = await fetch("/api/workspaces", { headers: headers() });
+      if (!res.ok) return;
+      const data = await res.json();
+      const sel = $("workspace");
+      const current = sel.value || "default";
+      sel.innerHTML = "";
+      for (const ws of data.workspaces || ["default"]) {
+        const opt = document.createElement("option");
+        opt.value = ws;
+        opt.textContent = ws;
+        if (ws === current) opt.selected = true;
+        sel.appendChild(opt);
+      }
+    }
+
+    async function loadState() {
+      const res = await fetch("/api/state", { headers: headers() });
+      if (!res.ok) {
+        appendLog(`State load error: HTTP ${res.status}`);
+        return;
+      }
+      const data = await res.json();
+      const badge = $("conn-badge");
+      if (data.connected) {
+        badge.textContent = "YouTube Connected";
+        badge.className = "badge ok";
+      } else {
+        badge.textContent = data.auth?.pending ? "OAuth Pending…" : "Not Connected";
+        badge.className = "badge";
+      }
+
+      const box = $("projects");
+      if (!data.projects?.length) {
+        box.innerHTML = '<p class="meta">ยังไม่มีโปรเจกต์</p>';
+        return;
+      }
+      box.innerHTML = data.projects.map(p => `
+        <div class="project">
+          <div>
+            <strong>${escapeHtml(p.title || "(ไม่มีชื่อ)")}</strong>
+            <div class="meta">${p.state} · ${p.scenes?.length || 0} ฉาก · ${escapeHtml(p.note || "")}</div>
+            ${p.error ? `<div class="meta" style="color:var(--err);">${escapeHtml(p.error)}</div>` : ""}
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            ${p.final ? `<a href="${p.final}" target="_blank">MP4</a>` : ""}
+            ${p.srt ? `<a href="${p.srt}" target="_blank">SRT</a>` : ""}
+            <button class="secondary" style="margin-top:0;" onclick="projectAction('${p.id}','generate')">Render</button>
+            <button style="margin-top:0;" onclick="projectAction('${p.id}','publish')">Upload</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, c => ({
+        "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+      }[c]));
+    }
+
+    window.projectAction = async (id, action) => {
+      const res = await fetch(`/api/project/${id}`, {
+        method: "POST",
+        headers: headers(true),
+        body: JSON.stringify({ action }),
+      });
+      const data = await res.json();
+      appendLog(res.ok ? `Action ${action} → ${data.state}` : `Error: ${data.error}`);
+      loadState();
+    };
+
+    $("btn-estimate").onclick = async () => {
+      const res = await fetch("/api/estimate", {
+        method: "POST",
+        headers: headers(true),
+        body: JSON.stringify({
+          count: Number($("count").value),
+          duration: Number($("duration").value),
+          voice: $("voice").checked,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) return ($("estimate-out").textContent = d.error);
+      $("estimate-out").textContent = `ประมาณ $${d.total_usd} (Video $${d.video_usd} · LLM $${d.llm_usd} · TTS $${d.tts_usd}) — ${d.total_seconds}s`;
+    };
+
+    $("btn-plan").onclick = async () => {
+      const res = await fetch("/api/plan", {
+        method: "POST",
+        headers: headers(true),
+        body: JSON.stringify({
+          idea: $("idea").value,
+          count: Number($("count").value),
+          duration: Number($("duration").value),
+        }),
+      });
+      const d = await res.json();
+      appendLog(res.ok ? `Planned: ${d.title}` : `Plan error: ${d.error}`);
+      loadState();
+    };
+
+    $("btn-connect").onclick = async () => {
+      const res = await fetch("/api/connect", {
+        method: "POST",
+        headers: headers(true),
+        body: "{}",
+      });
+      const d = await res.json();
+      appendLog(res.ok ? "OAuth started — check your browser" : `Connect error: ${d.error}`);
+      loadState();
+    };
+
+    $("btn-analytics").onclick = async () => {
+      const res = await fetch("/api/analytics?by=day", { headers: headers() });
+      const d = await res.json();
+      if (!res.ok) {
+        $("analytics-out").textContent = d.error || `HTTP ${res.status}`;
+        return;
+      }
+      const rows = d.rows || [];
+      $("analytics-out").textContent = `ช่วง ${d.start_date} ถึง ${d.end_date}: ${rows.length} แถวข้อมูล`;
+    };
+
+    $("workspace").onchange = loadState;
+
+    function startSSE() {
+      const tok = $("api-token").value.trim();
+      const url = tok ? `/api/events?token=${encodeURIComponent(tok)}` : "/api/events";
+      const es = new EventSource(url);
+      es.addEventListener("project", (ev) => {
+        const d = JSON.parse(ev.data);
+        appendLog(`${d.project_id.slice(0,8)} · ${d.state} · ${d.note || ""}`);
+        loadState();
+      });
+      es.onerror = () => appendLog("SSE reconnecting…");
+    }
+
+    loadWorkspaces().then(() => { loadState(); startSSE(); });
+  </script>
+</body>
+</html>

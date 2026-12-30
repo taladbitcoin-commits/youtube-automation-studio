@@ -1,0 +1,9 @@
+[package]
+name = "youtube-automation-blood-v2"
+version = "0.0.25"
+edition = "2024"
+
+[test_caps]
+fs = true
+process = true
+net = true

@@ -1,0 +1,31 @@
+use models::Scene;
+
+pub fn concat_scenes_mp4(data_dir: &str, scenes: &[Scene], output_path: &str) -> Result<(), String> {
+    if scenes.is_empty() {
+        return Err("No scenes to render".to_string());
+    }
+
+    let list_file = format!("{}/concat_list.txt", data_dir);
+    let mut list_content = String::new();
+    for s in scenes {
+        list_content.push_str(&format!("file '{}'\n", s.video_path));
+    }
+    fs::write_text(&list_file, &list_content)?;
+
+    let status = process::run(
+        "ffmpeg",
+        &[
+            "-y",
+            "-f", "concat",
+            "-safe", "0",
+            "-i", &list_file,
+            "-c", "copy",
+            output_path,
+        ],
+    )?;
+
+    if status != 0 {
+        return Err(format!("ffmpeg failed with exit code {}", status));
+    }
+    Ok(())
+}

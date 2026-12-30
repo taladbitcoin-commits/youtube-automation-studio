@@ -1,0 +1,42 @@
+/// ตรวจสอบว่า Host header อยู่ใน allowlist หรือไม่
+pub fn is_trusted_host(host: &str, extra_hosts_csv: &str) -> bool {
+    let clean_host = host.split(':').next().unwrap_or(host);
+    if clean_host == "127.0.0.1" || clean_host == "localhost" {
+        return true;
+    }
+
+    if !extra_hosts_csv.is_empty() {
+        for allowed in extra_hosts_csv.split(',') {
+            if allowed.trim() == clean_host {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// เปรียบเทียบ API Token แบบ constant-time (ป้องกัน timing attack)
+pub fn verify_api_token(expected: &str, auth_header: &str) -> bool {
+    if expected.is_empty() {
+        return true; // ถ้าไม่ได้ตั้ง STUDIO_API_TOKEN ไว้ ให้ผ่าน
+    }
+    let prefix = "Bearer ";
+    if !auth_header.starts_with(prefix) {
+        return false;
+    }
+    let provided = &auth_header[prefix.len()..];
+    crypto::constant_time_eq(expected.as_bytes(), provided.as_bytes())
+}
+
+/// Local CSRF Guard: POST ทุกคำขอต้องมี X-Studio: 1 และ Content-Type: application/json
+pub fn check_csrf_guard(method: &str, x_studio: &str, content_type: &str) -> Result<(), String> {
+    if method == "POST" {
+        if x_studio != "1" {
+            return Err("Missing required header: X-Studio: 1".to_string());
+        }
+        if !content_type.contains("application/json") {
+            return Err("Content-Type must be application/json".to_string());
+        }
+    }
+    Ok(())
+}

@@ -1,0 +1,26 @@
+mod models;
+mod db;
+mod media;
+mod security;
+mod budget;
+mod queue;
+mod http_api;
+
+use http_api::AppConfig;
+
+fn main() -> Result<(), String> {
+    let port = env::get_or("STUDIO_PORT", "5077");
+    let data_dir = env::get_or("STUDIO_DATA", "studio_data");
+    let cfg = AppConfig {
+        db_path: format!("{}/studio.sqlite3", data_dir),
+        data_dir,
+        trusted_hosts: env::get_or("TRUSTED_HOSTS", ""),
+        api_token: env::get_or("STUDIO_API_TOKEN", ""),
+    };
+
+    let bind_addr = format!("127.0.0.1:{}", port);
+    println!("YouTube Automation Studio (Blood V2) running on http://{}", bind_addr);
+
+    http::serve(&bind_addr, |req| http_api::handle_request(&cfg, &req))?;
+    Ok(())
+}

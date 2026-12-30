@@ -1,0 +1,249 @@
+use budget;
+use db;
+use media;
+use models::{Project, ProjectStatus};
+use queue;
+use security;
+
+pub struct AppConfig {
+    pub db_path: String,
+    pub data_dir: String,
+    pub trusted_hosts: String,
+    pub api_token: String,
+}
+
+pub struct HttpRequest {
+    pub method: String,
+    pub path: String,
+    pub host: String,
+    pub auth: String,
+    pub x_studio: String,
+    pub content_type: String,
+    pub body: String,
+}
+
+pub struct HttpResponse {
+    pub status: u16,
+    pub content_type: String,
+    pub body: String,
+}
+
+impl HttpResponse {
+    pub fn json(status: u16, body: String) -> HttpResponse {
+        HttpResponse { status, content_type: "application/json".to_string(), body }
+    }
+
+    pub fn err(status: u16, msg: &str) -> HttpResponse {
+        let escaped = json::escape_str(msg);
+        HttpResponse::json(status, format!("{{\"error\":\"{}\"}}", escaped))
+    }
+}
+
+pub fn handle_request(cfg: &AppConfig, req: &HttpRequest) -> HttpResponse {
+    // 1. ตรวจ Host Allowlist
+    if !security::is_trusted_host(&req.host, &cfg.trusted_hosts) {
+        return HttpResponse::err(403, "Untrusted Host header");
+    }
+
+    // 2. ตรวจ STUDIO_API_TOKEN (ถ้าตั้งค่าไว้)
+    if !security::verify_api_token(&cfg.api_token, &req.auth) {
+        return HttpResponse::err(401, "Invalid or missing STUDIO_API_TOKEN");
+    }
+
+    // 3. ตรวจ CSRF Guard สำหรับ POST
+    if let Err(e) = security::check_csrf_guard(&req.method, &req.x_studio, &req.content_type) {
+        return HttpResponse::err(400, &e);
+    }
+
+    let conn = match db::init_db(&cfg.db_path) {
+        Ok(c) => c,
+        Err(e) => return HttpResponse::err(500, &e),
+    };
+    let _ = queue::init_queue(&conn);
+
+    // 4. Routing
+    if req.method == "GET" && (req.path == "/" || req.path == "/index.html") {
+        return match fs::read_text("assets/index.html") {
+            Ok(html) => HttpResponse {
+                status: 200,
+                content_type: "text/html; charset=utf-8".to_string(),
+                body: html,
+            },
+            Err(_) => HttpResponse::err(404, "assets/index.html not found"),
+        };
+    }
+
+    if req.method == "GET" && req.path == "/api/state" {
+        return handle_get_state(&conn);
+    }
+
+    if req.method == "POST" && req.path == "/api/projects" {
+        return handle_create_project(&conn, &req.body);
+    }
+
+    if req.method == "POST" && req.path.starts_with("/api/project/") {
+        let pid = &req.path["/api/project/".len()..];
+        return handle_project_action(cfg, &conn, pid, &req.body);
+    }
+
+    if req.method == "GET" && req.path.starts_with("/media/") {
+        return handle_get_media(cfg, &req.path);
+    }
+
+    if req.method == "GET" && req.path == "/api/budget" {
+        return match budget::get_snapshot(&conn) {
+            Ok(s) => HttpResponse::json(
+                200,
+                format!(
+                    "{{\"daily_limit_thb\":{:.2},\"reserved_thb\":{:.2},\"available_thb\":{:.2}}}",
+                    s.daily_limit_thb, s.reserved_thb, s.available_thb
+                ),
+            ),
+            Err(e) => HttpResponse::err(500, &e),
+        };
+    }
+
+    if req.method == "POST" && req.path == "/api/budget" {
+        let parsed = match json::parse(&req.body) {
+            Ok(v) => v,
+            Err(_) => return HttpResponse::err(400, "Invalid JSON body"),
+        };
+        let limit = parsed.get_f64("daily_limit_thb").unwrap_or(100.0);
+        return match budget::set_limit(&conn, limit) {
+            Ok(_) => HttpResponse::json(200, format!("{{\"ok\":true,\"daily_limit_thb\":{:.2}}}", limit)),
+            Err(e) => HttpResponse::err(400, &e),
+        };
+    }
+
+    if req.method == "GET" && req.path == "/api/queue" {
+        return match queue::list_queue(&conn) {
+            Ok(items) => HttpResponse::json(200, format!("{{\"items\":{}}}", json::stringify_queue(&items))),
+            Err(e) => HttpResponse::err(500, &e),
+        };
+    }
+
+    if req.method == "POST" && req.path == "/api/queue" {
+        let parsed = match json::parse(&req.body) {
+            Ok(v) => v,
+            Err(_) => return HttpResponse::err(400, "Invalid JSON body"),
+        };
+        let pid = parsed.get_str("project_id").unwrap_or("");
+        let channel = parsed.get_str("channel").unwrap_or("youtube");
+        let account = parsed.get_str("account_id").unwrap_or("default");
+        let caption = parsed.get_str("caption").unwrap_or("");
+        let est = parsed.get_f64("estimated_thb").unwrap_or(60.0);
+
+        return match queue::enqueue(&conn, pid, channel, account, caption, est) {
+            Ok(key) => HttpResponse::json(201, format!("{{\"ok\":true,\"dedup_key\":\"{}\"}}", json::escape_str(&key))),
+            Err(e) => HttpResponse::err(409, &e),
+        };
+    }
+
+    HttpResponse::err(404, "Endpoint not found")
+}
+
+fn handle_get_state(conn: &SqliteConn) -> HttpResponse {
+    match db::list_projects(conn) {
+        Ok(projects) => {
+            let payload = json::stringify_projects(&projects);
+            HttpResponse::json(200, format!("{{\"projects\":{}}}", payload))
+        }
+        Err(e) => HttpResponse::err(500, &e),
+    }
+}
+
+fn handle_create_project(conn: &SqliteConn, body: &str) -> HttpResponse {
+    let parsed = match json::parse(body) {
+        Ok(v) => v,
+        Err(_) => return HttpResponse::err(400, "Invalid JSON body"),
+    };
+
+    let id = parsed.get_str("id").unwrap_or("yt_v1_new");
+    let topic = parsed.get_str("topic").unwrap_or("");
+    let channel_id = parsed.get_str("channel_id").unwrap_or("");
+
+    let mut p = Project::new(id.to_string(), topic.to_string(), channel_id.to_string());
+    p.title = parsed.get_str("title").unwrap_or("").to_string();
+    p.description = parsed.get_str("description").unwrap_or("").to_string();
+
+    if let Err(e) = db::save_project(conn, &p) {
+        return HttpResponse::err(500, &e);
+    }
+    HttpResponse::json(201, format!("{{\"ok\":true,\"id\":\"{}\"}}", json::escape_str(&p.id)))
+}
+
+fn handle_project_action(
+    cfg: &AppConfig,
+    conn: &SqliteConn,
+    pid: &str,
+    body: &str,
+) -> HttpResponse {
+    let mut p = match db::load_project(conn, pid) {
+        Ok(proj) => proj,
+        Err(_) => return HttpResponse::err(404, "Project not found"),
+    };
+
+    let parsed = match json::parse(body) {
+        Ok(v) => v,
+        Err(_) => return HttpResponse::err(400, "Invalid JSON body"),
+    };
+
+    let action = parsed.get_str("action").unwrap_or("");
+
+    match action {
+        "add_scene" => {
+            let narration = parsed.get_str("narration").unwrap_or("").to_string();
+            let video_path = parsed.get_str("video_path").unwrap_or("").to_string();
+            let duration = parsed.get_f64("duration_sec").unwrap_or(5.0);
+            p.add_scene(narration, video_path, duration);
+            if let Err(e) = db::save_project(conn, &p) {
+                return HttpResponse::err(500, &e);
+            }
+            HttpResponse::json(200, "{\"ok\":true,\"action\":\"add_scene\"}".to_string())
+        }
+        "generate" => {
+            let out_file = format!("{}/{}_final.mp4", cfg.data_dir, p.id);
+            if let Err(e) = media::concat_scenes_mp4(&cfg.data_dir, &p.scenes, &out_file) {
+                return HttpResponse::err(500, &e);
+            }
+            p.output_path = out_file.clone();
+            p.status = ProjectStatus::Rendered;
+            if let Err(e) = db::save_project(conn, &p) {
+                return HttpResponse::err(500, &e);
+            }
+            HttpResponse::json(
+                200,
+                format!("{{\"ok\":true,\"status\":\"rendered\",\"output\":\"{}\"}}", out_file),
+            )
+        }
+        "schedule" => {
+            let when = parsed.get_str("scheduled_at").unwrap_or("").to_string();
+            if when.is_empty() {
+                return HttpResponse::err(400, "scheduled_at is required");
+            }
+            p.scheduled_at = when;
+            p.status = ProjectStatus::Scheduled;
+            if let Err(e) = db::save_project(conn, &p) {
+                return HttpResponse::err(500, &e);
+            }
+            HttpResponse::json(200, "{\"ok\":true,\"status\":\"scheduled\"}".to_string())
+        }
+        _ => HttpResponse::err(400, "Unsupported action (use add_scene, generate, or schedule)"),
+    }
+}
+
+fn handle_get_media(cfg: &AppConfig, path: &str) -> HttpResponse {
+    let file_name = &path["/media/".len()..];
+    if file_name.contains("..") || file_name.contains('/') {
+        return HttpResponse::err(400, "Invalid media filename");
+    }
+    let full_path = format!("{}/{}", cfg.data_dir, file_name);
+    match fs::read_bytes(&full_path) {
+        Ok(bytes) => HttpResponse {
+            status: 200,
+            content_type: "video/mp4".to_string(),
+            body: bytes.to_string(),
+        },
+        Err(_) => HttpResponse::err(404, "Media file not found"),
+    }
+}

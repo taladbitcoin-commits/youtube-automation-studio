@@ -1,0 +1,68 @@
+pub enum ProjectStatus {
+    Draft,
+    Rendered,
+    Scheduled,
+}
+
+impl ProjectStatus {
+    pub fn as_str(&self) -> &str {
+        match self {
+            ProjectStatus::Draft => "draft",
+            ProjectStatus::Rendered => "rendered",
+            ProjectStatus::Scheduled => "scheduled",
+        }
+    }
+
+    pub fn from_str(s: &str) -> ProjectStatus {
+        match s {
+            "rendered" => ProjectStatus::Rendered,
+            "scheduled" => ProjectStatus::Scheduled,
+            _ => ProjectStatus::Draft,
+        }
+    }
+}
+
+pub struct Scene {
+    pub scene_index: usize,
+    pub narration: String,
+    pub video_path: String,
+    pub duration_sec: f64,
+}
+
+pub struct Project {
+    pub id: String,
+    pub topic: String,
+    pub title: String,
+    pub description: String,
+    pub channel_id: String,
+    pub output_path: String,
+    pub scheduled_at: String,
+    pub status: ProjectStatus,
+    pub scenes: Vec<Scene>,
+}
+
+impl Project {
+    pub fn new(id: String, topic: String, channel_id: String) -> Project {
+        Project {
+            id,
+            topic,
+            title: String::new(),
+            description: String::new(),
+            channel_id,
+            output_path: String::new(),
+            scheduled_at: String::new(),
+            status: ProjectStatus::Draft,
+            scenes: Vec::new(),
+        }
+    }
+
+    pub fn add_scene(&mut self, narration: String, video_path: String, duration_sec: f64) {
+        let idx = self.scenes.len();
+        self.scenes.push(Scene {
+            scene_index: idx,
+            narration,
+            video_path,
+            duration_sec,
+        });
+    }
+}

@@ -1,0 +1,39 @@
+name: Go CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - run: go mod tidy
+      - run: go vet ./...
+      - run: go test ./...
+
+  build-release:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - run: go mod tidy
+      - name: Cross-compile pure-Go binaries (no CGO)
+        run: |
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o dist/youtube-automation-studio-linux-amd64 .
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o dist/youtube-automation-studio-windows-amd64.exe .
+          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/youtube-automation-studio-darwin-arm64 .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: youtube-automation-studio-go-binaries
+          path: dist/*

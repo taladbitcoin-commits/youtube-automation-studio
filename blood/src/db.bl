@@ -1,0 +1,95 @@
+use models::{Project, ProjectStatus, Scene};
+
+pub const SCHEMA_SQL: &str = "
+CREATE TABLE IF NOT EXISTS projects (
+    id TEXT PRIMARY KEY,
+    topic TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    channel_id TEXT NOT NULL DEFAULT '',
+    output_path TEXT NOT NULL DEFAULT '',
+    scheduled_at TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'draft'
+);
+CREATE TABLE IF NOT EXISTS scenes (
+    project_id TEXT NOT NULL,
+    scene_index INTEGER NOT NULL,
+    narration TEXT NOT NULL DEFAULT '',
+    video_path TEXT NOT NULL DEFAULT '',
+    duration_sec REAL NOT NULL DEFAULT 5.0,
+    PRIMARY KEY (project_id, scene_index)
+);
+";
+
+pub fn init_db(db_path: &str) -> Result<SqliteConn, String> {
+    let conn = sqlite::open(db_path)?;
+    conn.exec_batch(SCHEMA_SQL)?;
+    Ok(conn)
+}
+
+pub fn save_project(conn: &SqliteConn, p: &Project) -> Result<(), String> {
+    conn.exec(
+        "INSERT OR REPLACE INTO projects
+         (id, topic, title, description, channel_id, output_path, scheduled_at, status)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        &[
+            &p.id,
+            &p.topic,
+            &p.title,
+            &p.description,
+            &p.channel_id,
+            &p.output_path,
+            &p.scheduled_at,
+            p.status.as_str(),
+        ],
+    )?;
+
+    conn.exec("DELETE FROM scenes WHERE project_id = ?1", &[&p.id])?;
+    for s in &p.scenes {
+        conn.exec(
+            "INSERT INTO scenes (project_id, scene_index, narration, video_path, duration_sec)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            &[
+                &p.id,
+                &s.scene_index.to_string(),
+                &s.narration,
+                &s.video_path,
+                &s.duration_sec.to_string(),
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+pub fn load_project(conn: &SqliteConn, project_id: &str) -> Result<Project, String> {
+    let mut p = conn.query_one_project(
+        "SELECT id, topic, title, description, channel_id, output_path, scheduled_at, status
+         FROM projects WHERE id = ?1",
+        &[project_id],
+    )?;
+
+    p.scenes = conn.query_scenes(
+        "SELECT scene_index, narration, video_path, duration_sec
+         FROM scenes WHERE project_id = ?1 ORDER BY scene_index ASC",
+        &[project_id],
+    )?;
+    Ok(p)
+}
+
+pub fn list_projects(conn: &SqliteConn) -> Result<Vec<Project>, String> {
+    let mut projects = conn.query_many_projects(
+        "SELECT id, topic, title, description, channel_id, output_path, scheduled_at, status
+         FROM projects ORDER BY id DESC",
+        &[],
+    )?;
+
+    for p in &mut projects {
+        p.scenes = conn.query_scenes(
+            "SELECT scene_index, narration, video_path, duration_sec
+             FROM scenes WHERE project_id = ?1 ORDER BY scene_index ASC",
+            &[&p.id],
+        )?;
+    }
+
+    Ok(projects)
+}

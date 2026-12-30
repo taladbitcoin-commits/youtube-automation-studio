@@ -1,0 +1,92 @@
+pub const BUDGET_SCHEMA_SQL: &str = "
+CREATE TABLE IF NOT EXISTS budget_ledger (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    amount_thb REAL NOT NULL,
+    kind TEXT NOT NULL, -- 'reserve' | 'release' | 'actual'
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS budget_config (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    daily_limit_thb REAL NOT NULL DEFAULT 100.0
+);
+INSERT OR IGNORE INTO budget_config (id, daily_limit_thb) VALUES (1, 100.0);
+";
+
+pub struct BudgetSnapshot {
+    pub daily_limit_thb: f64,
+    pub reserved_thb: f64,
+    pub available_thb: f64,
+}
+
+pub fn init_budget(conn: &SqliteConn) -> Result<(), String> {
+    conn.exec_batch(BUDGET_SCHEMA_SQL)
+}
+
+pub fn get_snapshot(conn: &SqliteConn) -> Result<BudgetSnapshot, String> {
+    let limit = conn.query_f64("SELECT daily_limit_thb FROM budget_config WHERE id = 1", &[])?;
+    let used = conn.query_f64(
+        "SELECT COALESCE(SUM(
+            CASE WHEN kind = 'reserve' OR kind = 'actual' THEN amount_thb
+                 WHEN kind = 'release' THEN -amount_thb
+                 ELSE 0 END
+         ), 0.0) FROM budget_ledger",
+        &[],
+    )?;
+    Ok(BudgetSnapshot {
+        daily_limit_thb: limit,
+        reserved_thb: used,
+        available_thb: limit - used,
+    })
+}
+
+pub fn set_limit(conn: &SqliteConn, new_limit: f64) -> Result<(), String> {
+    if new_limit < 0.0 {
+        return Err("งบประมาณต้องไม่ติดลบ".to_string());
+    }
+    conn.exec(
+        "UPDATE budget_config SET daily_limit_thb = ?1 WHERE id = 1",
+        &[&new_limit.to_string()],
+    )
+}
+
+/// กันงบแบบ Atomic: ถ้า 2 งานเข้าพร้อมกัน SQLite จะ serialize ด้วย BEGIN IMMEDIATE
+pub fn reserve_atomic(
+    conn: &SqliteConn,
+    project_id: &str,
+    channel: &str,
+    amount_thb: f64,
+) -> Result<BudgetSnapshot, String> {
+    conn.exec_batch("BEGIN IMMEDIATE;")?;
+
+    let snap = match get_snapshot(conn) {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = conn.exec_batch("ROLLBACK;");
+            return Err(e);
+        }
+    };
+
+    if amount_thb > snap.available_thb {
+        let _ = conn.exec_batch("ROLLBACK;");
+        return Err(format!(
+            "งบไม่พอ: ต้องการ {:.2} บาท แต่คงเหลือ {:.2} / {:.2} บาท",
+            amount_thb, snap.available_thb, snap.daily_limit_thb
+        ));
+    }
+
+    let note = format!("reserve for {} ({})", project_id, channel);
+    if let Err(e) = conn.exec(
+        "INSERT INTO budget_ledger (project_id, channel, amount_thb, kind, note)
+         VALUES (?1, ?2, ?3, 'reserve', ?4)",
+        &[project_id, channel, &amount_thb.to_string(), &note],
+    ) {
+        let _ = conn.exec_batch("ROLLBACK;");
+        return Err(e);
+    }
+
+    conn.exec_batch("COMMIT;")?;
+    get_snapshot(conn)
+}

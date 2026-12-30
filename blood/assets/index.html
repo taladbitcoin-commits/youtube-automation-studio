@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>YouTube Automation Studio — Blood V2</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 900px; margin: 24px auto; padding: 0 16px; background: #f6f8fa; color: #111827; }
+    h1 { font-size: 22px; margin-bottom: 4px; }
+    .sub { color: #4b5563; font-size: 13px; margin-bottom: 20px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+    label { display: block; font-size: 12px; color: #374151; margin-top: 8px; }
+    input, select, textarea { width: 100%; box-sizing: border-box; padding: 8px; margin-top: 4px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 13px; }
+    button { margin-top: 12px; padding: 8px 14px; border: 0; border-radius: 6px; background: #0f172a; color: #fff; cursor: pointer; font-size: 13px; }
+    button.secondary { background: #334155; }
+    pre { background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 6px; overflow: auto; font-size: 12px; max-height: 220px; }
+    .stat { display: flex; gap: 16px; font-size: 14px; margin-bottom: 8px; }
+    .badge { font-weight: 600; color: #0369a1; }
+    @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <h1>YouTube Automation Studio (Blood V2)</h1>
+  <div class="sub">หน้าทดสอบในเครื่องสำหรับ V1 Projects + V2 Social Queue &amp; Atomic Budget Guard</div>
+
+  <div class="card">
+    <div class="stat">
+      <div>เพดานงบรายวัน: <span id="bLimit" class="badge">-</span> บาท</div>
+      <div>กันไว้แล้ว: <span id="bUsed" class="badge">-</span> บาท</div>
+      <div>คงเหลือ: <span id="bAvail" class="badge">-</span> บาท</div>
+    </div>
+    <div style="display:flex; gap:8px; align-items:end;">
+      <div style="flex:1;">
+        <label>ตั้งเพดานงบใหม่ (บาท)</label>
+        <input id="newLimit" type="number" value="100" />
+      </div>
+      <button onclick="setBudget()">บันทึกงบ</button>
+      <button class="secondary" onclick="refreshAll()">รีเฟรช</button>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h3>1. สร้างโปรเจกต์ (V1)</h3>
+      <label>Project ID</label>
+      <input id="pId" value="yt_v2_001" />
+      <label>หัวข้อ / ชื่อคลิป</label>
+      <input id="pTitle" value="รีวิวแกดเจ็ต 30 วินาที" />
+      <label>Channel ID</label>
+      <input id="pChannel" value="UC_DEMO" />
+      <button onclick="createProject()">สร้างโปรเจกต์</button>
+    </div>
+
+    <div class="card">
+      <h3>2. ส่งเข้าคิว + กันงบ (V2)</h3>
+      <label>Project ID</label>
+      <input id="qPid" value="yt_v2_001" />
+      <label>ช่องทาง &amp; บัญชี</label>
+      <div style="display:flex; gap:8px;">
+        <select id="qChannel">
+          <option value="youtube">youtube</option>
+          <option value="facebook">facebook</option>
+          <option value="tiktok">tiktok</option>
+        </select>
+        <input id="qAccount" value="acc_main" />
+      </div>
+      <label>งบประมาณต่อคลิป (บาท)</label>
+      <input id="qEst" type="number" value="60" />
+      <label>ข้อความ (Caption)</label>
+      <input id="qCaption" value="สรุปจุดเด่นใน 30 วิ" />
+      <button onclick="enqueueJob()">เพิ่มเข้าคิว</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>ผลลัพธ์ / Log ล่าสุด</h3>
+    <pre id="log">พร้อมใช้งาน...</pre>
+  </div>
+
+  <script>
+    const headers = { "Content-Type": "application/json", "X-Studio": "1" };
+    const log = (data) => {
+      document.getElementById("log").textContent = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+    };
+
+    async function refreshAll() {
+      const b = await fetch("/api/budget").then(r => r.json());
+      document.getElementById("bLimit").textContent = b.daily_limit_thb ?? "-";
+      document.getElementById("bUsed").textContent = b.reserved_thb ?? "-";
+      document.getElementById("bAvail").textContent = b.available_thb ?? "-";
+
+      const q = await fetch("/api/queue").then(r => r.json());
+      log({ budget: b, queue: q });
+    }
+
+    async function setBudget() {
+      const res = await fetch("/api/budget", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ daily_limit_thb: Number(document.getElementById("newLimit").value) })
+      });
+      log(await res.json());
+      refreshAll();
+    }
+
+    async function createProject() {
+      const res = await fetch("/api/projects", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          id: document.getElementById("pId").value,
+          topic: document.getElementById("pTitle").value,
+          title: document.getElementById("pTitle").value,
+          description: "ทดสอบจากหน้าเว็บ Blood V2",
+          channel_id: document.getElementById("pChannel").value
+        })
+      });
+      log(await res.json());
+    }
+
+    async function enqueueJob() {
+      const res = await fetch("/api/queue", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          project_id: document.getElementById("qPid").value,
+          channel: document.getElementById("qChannel").value,
+          account_id: document.getElementById("qAccount").value,
+          caption: document.getElementById("qCaption").value,
+          estimated_thb: Number(document.getElementById("qEst").value)
+        })
+      });
+      log({ status: res.status, data: await res.json() });
+      refreshAll();
+    }
+
+    refreshAll();
+  </script>
+</body>
+</html>

@@ -1,0 +1,72 @@
+use budget;
+
+pub const QUEUE_SCHEMA_SQL: &str = "
+CREATE TABLE IF NOT EXISTS social_queue (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id TEXT NOT NULL,
+    channel TEXT NOT NULL,       -- 'youtube' | 'facebook' | 'tiktok'
+    account_id TEXT NOT NULL,
+    caption TEXT NOT NULL DEFAULT '',
+    estimated_thb REAL NOT NULL DEFAULT 0.0,
+    status TEXT NOT NULL DEFAULT 'queued', -- 'queued' | 'paused' | 'approved' | 'done'
+    dedup_key TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+";
+
+pub struct QueueItem {
+    pub id: u64,
+    pub project_id: String,
+    pub channel: String,
+    pub account_id: String,
+    pub caption: String,
+    pub estimated_thb: f64,
+    pub status: String,
+}
+
+pub fn init_queue(conn: &SqliteConn) -> Result<(), String> {
+    budget::init_budget(conn)?;
+    conn.exec_batch(QUEUE_SCHEMA_SQL)
+}
+
+/// เพิ่มงานเข้าคิวพร้อมตรวจงานซ้ำ (dedup_key) และกันงบก่อนเข้าคิว
+pub fn enqueue(
+    conn: &SqliteConn,
+    project_id: &str,
+    channel: &str,
+    account_id: &str,
+    caption: &str,
+    estimated_thb: f64,
+) -> Result<String, String> {
+    let dedup_key = format!("{}:{}:{}", project_id, channel, account_id);
+
+    // 1. ตรวจงานซ้ำในบัญชีเดิม
+    let exists = conn.query_count(
+        "SELECT COUNT(*) FROM social_queue WHERE dedup_key = ?1",
+        &[&dedup_key],
+    )?;
+    if exists > 0 {
+        return Err(format!("พบงานซ้ำในคิวสำหรับบัญชี {} ({})", account_id, channel));
+    }
+
+    // 2. กันงบแบบ Atomic ก่อนรับเข้าคิว
+    budget::reserve_atomic(conn, project_id, channel, estimated_thb)?;
+
+    // 3. บันทึกลงคิว
+    conn.exec(
+        "INSERT INTO social_queue
+         (project_id, channel, account_id, caption, estimated_thb, status, dedup_key)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'queued', ?6)",
+        &[project_id, channel, account_id, caption, &estimated_thb.to_string(), &dedup_key],
+    )?;
+
+    Ok(dedup_key)
+}
+
+pub fn list_queue(conn: &SqliteConn) -> Result<Vec<QueueItem>, String> {
+    conn.query_many_queue(
+        "SELECT id, project_id, channel, account_id, caption, estimated_thb, status
+         FROM social_queue ORDER BY id DESC",
+        &[],
+    )
+}
